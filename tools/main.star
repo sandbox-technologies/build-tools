@@ -10,9 +10,76 @@ load("@config//gn_logs.star", "gn_logs")
 cross_clang_wrapper = "buildtools/reclient_cfgs/chromium-browser-clang/clang_remote_wrapper"
 linux_clang = "third_party/llvm-build/Release+Asserts_linux/bin/clang"
 
+def enable_generators(ctx, step_config, filegroups):
+    # Keep the change scoped to the Mac developer pool. Chromium disables
+    # remote execution for local builds and for formatted Blink bindings.
+    if runtime.os != "darwin" or ctx.flags.get("reapi_instance") != "projects/sol-rbe/instances/dev":
+        return
+    # Older Chromium branches do not ship the Linux Python filegroup.
+    if "third_party/cpython3/linux-amd64:cpython3" not in filegroups:
+        return
+    logs = gn_logs.read(ctx)
+    if logs.get("use_remoteexec") != "true":
+        return
+
+    # Match named rules, never the generic Python fallback. In particular,
+    # only the two grit_strings rules have a complete set of translations.
+    generators = [
+        "grit/chrome_app_generated_resources",
+        "grit/components_strings",
+        "mojo/mojom_bindings_generator",
+        "mojo/mojom_parser",
+        "mojo/generate_type_mappings",
+        "webui/minify_js",
+        "webui/stylelint",
+        # The matching Electron patches register these with their GN inputs.
+        "build/write_buildflag_header",
+        "devtools/run_with_restat",
+        "devtools/run_with_stamp",
+        "grit/preprocess_if_expr",
+        "json_schema/compiler",
+        "typescript/path_mappings",
+        "webui/generate_grd",
+        "polymer/css_to_wrapper",
+        "polymer/html_to_wrapper",
+        "devtools-frontend/build/generate_css_js_files",
+    ]
+    # Chromium normally attaches these scanners only on Google RBE.
+    handlers = {
+        "typescript/ts_library": "typescript_ts_library",
+        "webui/eslint_ts": "webui_eslint_ts",
+    }
+    if logs.get("blink_enable_generated_code_formatting") == "false":
+        generators.extend([
+            "blink/build_web_idl_database",
+            "blink/check_generated_file_list",
+            "blink/collect_idl_files",
+            "blink/generate_bindings",
+            "blink/make_names",
+            "blink/make_runtime_feature_state_contexts_headers",
+            "blink/make_runtime_feature_state_contexts_impl",
+            "blink/make_runtime_features",
+            "blink/make_runtime_features_for_public",
+            "blink/validate_web_idl",
+        ])
+
+    for rule in step_config["rules"]:
+        name = rule["name"]
+        if name not in generators and name not in handlers:
+            continue
+        if rule.get("input_root_absolute_path"):
+            continue
+        rule["remote"] = True
+        # Include the cold worker startup and queue in the deadline.
+        rule["timeout"] = "10m"
+        if name in handlers:
+            rule["handler"] = handlers[name]
+
 def init(ctx):
     mod = upstream_init(ctx)
     step_config = json.decode(mod.step_config)
+
+    enable_generators(ctx, step_config, mod.filegroups)
 
     # Buildbarn doesn't support input_root_absolute_path so disable that
     for rule in step_config["rules"]:    
