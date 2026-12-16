@@ -6,6 +6,10 @@ load("@config//main.star", upstream_init = "init")
 load("@config//win_sdk.star", "win_sdk")
 load("@config//gn_logs.star", "gn_logs")
 
+# Installed by src/utils/cross-clang.ts, next to the Linux clang it runs.
+cross_clang_wrapper = "buildtools/reclient_cfgs/chromium-browser-clang/clang_remote_wrapper"
+linux_clang = "third_party/llvm-build/Release+Asserts_linux/bin/clang"
+
 def enable_generators(ctx, step_config, filegroups):
     # Keep the change scoped to the Mac developer pool. Chromium disables
     # remote execution for local builds and for formatted Blink bindings.
@@ -83,21 +87,14 @@ def init(ctx):
       if input_root_absolute_path:
         rule.pop("input_root_absolute_path", None)
 
-    # Only wrap clang rules with a remote wrapper if not on Linux. These are currently only
-    # needed for X-Compile builds, which run on Windows and Mac.
+    # The RBE workers are Linux, so on macOS and Windows hosts run the clang
+    # steps through a wrapper that swaps in a Linux clang on the worker.
     if runtime.os != "linux":
       for rule in step_config["rules"]:
         if rule["name"].startswith("clang/") or rule["name"].startswith("clang-cl/"):
-          rule["remote_wrapper"] = "../../buildtools/reclient_cfgs/chromium-browser-clang/clang_remote_wrapper"
-          if "inputs" not in rule:
-            rule["inputs"] = []
-          rule["inputs"].append("buildtools/reclient_cfgs/chromium-browser-clang/clang_remote_wrapper")
-          rule["inputs"].append("third_party/llvm-build/Release+Asserts_linux/bin/clang")
-
-      if "executables" not in step_config:
-        step_config["executables"] = []
-      step_config["executables"].append("buildtools/reclient_cfgs/chromium-browser-clang/clang_remote_wrapper")
-      step_config["executables"].append("third_party/llvm-build/Release+Asserts_linux/bin/clang")
+          rule["remote_wrapper"] = "../../" + cross_clang_wrapper
+          rule.setdefault("inputs", []).extend([cross_clang_wrapper, linux_clang])
+      step_config.setdefault("executables", []).extend([cross_clang_wrapper, linux_clang])
 
     # Chromium's clang rules carry a 2m remote deadline sized for Google's RBE.
     # On the self-hosted Buildbarn pool a queued compile can legitimately wait
@@ -108,7 +105,7 @@ def init(ctx):
       if (rule["name"].startswith("clang/") or rule["name"].startswith("clang-cl/")) and rule.get("timeout") == "2m":
         rule["timeout"] = "10m"
     if runtime.os == "darwin":
-      # Update platforms to match our default siso config instead of reclient configs.
+      # Chromium took these platforms from the stub rewrapper cfg; use the backend default.
       step_config["platforms"].update({
           "clang": step_config["platforms"]["default"],
           "clang_large": step_config["platforms"]["default"],          
@@ -129,7 +126,7 @@ def init(ctx):
         ])
 
     if runtime.os == "windows":
-      # Update platforms to match our default siso config instead of reclient configs.
+      # Chromium took these platforms from the stub rewrapper cfg; use the backend default.
       step_config["platforms"].update({
           "clang-cl": step_config["platforms"]["default"],
           "clang-cl_large": step_config["platforms"]["default"],

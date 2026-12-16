@@ -12,7 +12,8 @@ let helper;
 let invocationLog;
 let config;
 
-describe('custom RBE credential helpers', () => {
+// The helper fixture is a /bin/sh script, which Windows cannot execute.
+describe.skipIf(process.platform === 'win32')('custom RBE credential helpers', () => {
   beforeAll(() => {
     temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'build-tools-rbe-helper-'));
     helper = path.join(temporary, 'credential-helper.sh');
